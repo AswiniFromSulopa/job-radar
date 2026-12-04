@@ -4,7 +4,7 @@ import { get, getJson, sleep } from '../scrapers/http.js';
 import { getSettings } from './settings.js';
 
 export function classifyTitle(title = '') {
-  const t = title.toLowerCase();
+  const t = (title || '').toLowerCase();
   if (/recruit|talent|sourcing|staffing|hiring/.test(t)) return 'recruiter';
   if (/\bhr\b|human resource|people (ops|operations|partner|and culture|&)|hrbp|\bpeople\b.*(head|lead|manager)/.test(t)) return 'hr';
   if (/\b(ceo|cto|cfo|coo|cmo|cio)\b|chief|founder|co-founder|owner|managing director|director|president|\bvp\b|vice president|head of|general manager|partner|proprietor/.test(t))
@@ -137,28 +137,40 @@ async function hunterSearch(domain, apiKey) {
 }
 
 /** Find HR / recruiter / decision-maker contacts for one company. */
-export async function findContacts(companyId) {
+export async function findContacts(companyId, { jobId = null, userId = null, paid = false } = {}) {
   const company = (await query('SELECT * FROM companies WHERE id = $1', [companyId])).rows[0];
   if (!company) throw new Error('Company not found');
-  const result = { website: 0, hunter: 0, notes: [] };
+  const result = { website: 0, hunter: 0, rocketreach: 0, notes: [] };
   if (!company.website) {
     result.notes.push('No website on file – add the company website to search its site and Hunter.io.');
-    return result;
   }
-  try {
+  if (company.website) try {
     for (const c of await crawlWebsite(company.website)) if (await upsertContact({ ...c, companyId })) result.website++;
   } catch (e) {
     result.notes.push(`Website crawl failed: ${e.message}`);
   }
   const { hunterApiKey } = await getSettings();
-  if (hunterApiKey) {
+  if (company.website && hunterApiKey) {
     try {
       for (const c of await hunterSearch(hostOf(company.website), hunterApiKey)) if (await upsertContact({ ...c, companyId })) result.hunter++;
     } catch (e) {
       result.notes.push(`Hunter.io: ${e.response?.status === 429 || e.response?.status === 403 ? 'monthly quota reached or key not allowed' : e.message}`);
     }
-  } else {
+  } else if (company.website) {
     result.notes.push('Hunter.io key not set (Settings) – named decision makers with email/phone need it.');
+  }
+  // Waterfall step 3: RocketReach spends credits, so only when a person clicked (paid) and the free sources found no email.
+  if (paid && (await getSettings()).rocketreachApiKey) {
+    const has = (await query(`SELECT count(*)::int n FROM contacts WHERE company_id = $1 AND email IS NOT NULL AND role IN ('recruiter','hr','decision_maker')`, [companyId])).rows[0].n;
+    if (has) result.notes.push('Skipped RocketReach: free sources already found a named contact with an email.');
+    else {
+      try {
+        const { rocketreachFind } = await import('../providers/rocketreach.js');
+        const r = await rocketreachFind(company, { jobId, userId });
+        result.rocketreach = r.saved;
+        result.notes.push(...r.notes, `RocketReach: ${r.saved} contact(s), ${r.revealed} lookup credit(s) used.`);
+      } catch (e) { result.notes.push(e.message); }
+    }
   }
   return result;
 }

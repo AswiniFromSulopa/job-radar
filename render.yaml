@@ -1,0 +1,23 @@
+# Render Blueprint for the API. (Railway / Fly work too: root directory "server", start command "npm start".)
+services:
+  - type: web
+    name: jobradar-api
+    runtime: node
+    rootDir: server
+    plan: starter            # background jobs (mail, daily scrape) need an always-on instance, not the sleeping free tier
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: ENCRYPTION_KEY
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Download, Search, ArrowUpDown, ExternalLink, SearchX, Flame, CalendarDays, Building, Layers } from 'lucide-react';
+import { Download, Search, ArrowUpDown, ExternalLink, SearchX, Flame, CalendarDays, Building, Layers, Sparkles, Loader2 } from 'lucide-react';
 import { api, timeAgo, SOURCE_META } from '../api.js';
-import { Avatar, Drawer, Empty, Pager, Skeleton, SourceBadge } from '../components/ui.jsx';
+import { Avatar, Drawer, Empty, LeadBadge, Pager, Skeleton, SourceBadge, toast } from '../components/ui.jsx';
 import { CompanyDetail, JobDetail } from '../components/details.jsx';
 
 const RANGES = [
@@ -10,7 +10,7 @@ const RANGES = [
   ['3d', '3 days'],
   ['7d', '7 days'],
   ['30d', '30 days'],
-  ['', 'All time'],
+  ['all', 'All time'],
 ];
 const SOURCES = ['linkedin', 'naukri', 'indeed', 'remoteok', 'remotive', 'arbeitnow', 'upload'];
 
@@ -27,8 +27,10 @@ function Stat({ icon: Icon, label, value, i }) {
 }
 
 export default function Jobs({ stats, tick }) {
-  const [f, setF] = useState({ q: '', source: '', range: '24h', location: '', sort: 'posted', dir: 'desc', page: 1 });
+  const [f, setF] = useState({ q: '', source: '', range: '24h', location: '', sort: 'posted', dir: 'desc', page: 1, lead: '' });
   const [data, setData] = useState(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [rk, setRk] = useState(0);
   const [loading, setLoading] = useState(true);
   const [panel, setPanel] = useState(null); // {type:'job'|'company', id}
   const debounce = useRef();
@@ -46,8 +48,17 @@ export default function Jobs({ stats, tick }) {
     let live = true;
     api.jobs({ ...f, pageSize: 25 }).then((d) => live && (setData(d), setLoading(false))).catch(() => live && setLoading(false));
     return () => { live = false; };
-  }, [f, tick]);
+  }, [f, tick, rk]);
 
+  const gradeAi = async () => {
+    setAiBusy(true);
+    try {
+      const r = await api.aiScoreLeads(data.rows.map((j) => j.id));
+      toast(r.error ? `${r.done} graded. ${r.error}` : `${r.done} job(s) graded by AI`, !!r.error && !r.done);
+      setRk((t) => t + 1);
+    } catch (e) { toast(e.message, true); }
+    setAiBusy(false);
+  };
   const set = (patch) => setF((p) => ({ ...p, page: 1, ...patch }));
   const sortBy = (col) => set({ sort: col, dir: f.sort === col && f.dir === 'desc' ? 'asc' : 'desc' });
   const Th = ({ col, children }) => (
@@ -63,7 +74,12 @@ export default function Jobs({ stats, tick }) {
           <h1>Jobs</h1>
           <p className="muted">Fresh openings from every connected platform — each row links back to its source.</p>
         </div>
-        <a className="btn" href="/api/export.xlsx" download><Download size={16} /> Export to Excel</a>
+        <div className="row gap" style={{ display: 'flex', gap: 8 }}>
+          <button className="btn" disabled={aiBusy || !data?.rows.length} onClick={gradeAi} title="Grade the jobs on this page as hot / warm / nurture / cold with an AI model (OpenRouter)">
+            {aiBusy ? <Loader2 size={16} className="spin" /> : <Sparkles size={16} />} Grade page with AI
+          </button>
+          <a className="btn" href="/api/export.xlsx" download><Download size={16} /> Export to Excel</a>
+        </div>
       </div>
 
       <div className="stats">
@@ -82,6 +98,9 @@ export default function Jobs({ stats, tick }) {
           <select value={f.source} onChange={(e) => set({ source: e.target.value })}>
             <option value="">All sources</option>
             {SOURCES.map((s) => <option key={s} value={s}>{SOURCE_META[s].label}</option>)}
+          </select>
+          <select value={f.lead} onChange={(e) => set({ lead: e.target.value })} title="Lead status">
+            <option value="">All leads</option><option value="hot">Hot</option><option value="warm">Warm</option><option value="nurture">Nurture</option><option value="cold">Cold</option>
           </select>
           <div className="seg">
             {RANGES.map(([v, l]) => (
@@ -106,6 +125,7 @@ export default function Jobs({ stats, tick }) {
                   <th>Posted by</th>
                   <Th col="source">Source</Th>
                   <Th col="posted">Posted</Th>
+                  <Th col="lead">Lead</Th>
                   <th />
                 </tr>
               </thead>
@@ -138,6 +158,7 @@ export default function Jobs({ stats, tick }) {
                     <td className="nowrap" title={new Date(j.posted_at).toLocaleString()}>
                       {timeAgo(j.posted_at)}{j.posted_estimated && <span className="muted small"> *</span>}
                     </td>
+                    <td><LeadBadge status={j.lead_status} score={j.lead_score} reason={j.lead_reason} method={j.lead_method} /></td>
                     <td>
                       <a className="icon-btn" href={j.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} title="Open original posting">
                         <ExternalLink size={15} />
@@ -153,7 +174,7 @@ export default function Jobs({ stats, tick }) {
         <p className="muted small foot">* Source does not publish an exact time; shown as when we first saw the job.</p>
       </div>
 
-      <Drawer open={!!panel} onClose={() => setPanel(null)} title={panel?.type === 'company' ? 'Company' : 'Job details'}>
+      <Drawer wide open={!!panel} onClose={() => setPanel(null)} title={panel?.type === 'company' ? 'Company' : 'Job details'}>
         {panel?.type === 'job' && (
           <JobDetail id={panel.id} onOpenCompany={(id) => setPanel({ type: 'company', id })} onOpenJob={(id) => setPanel({ type: 'job', id })} />
         )}

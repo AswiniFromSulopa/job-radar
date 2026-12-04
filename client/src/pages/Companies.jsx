@@ -65,7 +65,7 @@ export default function Companies({ tick }) {
         )}
         {data && <Pager page={page} total={data.total} pageSize={24} onPage={setPage} />}
       </div>
-      <Drawer open={!!panel} onClose={() => setPanel(null)} title={panel?.type === 'job' ? 'Job details' : 'Company'}>
+      <Drawer wide open={!!panel} onClose={() => setPanel(null)} title={panel?.type === 'job' ? 'Job details' : 'Company'}>
         {panel?.type === 'company' && <CompanyDetail id={panel.id} onOpenJob={(id) => setPanel({ type: 'job', id })} />}
         {panel?.type === 'job' && <JobDetail id={panel.id} onOpenCompany={(id) => setPanel({ type: 'company', id })} onOpenJob={(id) => setPanel({ type: 'job', id })} />}
       </Drawer>

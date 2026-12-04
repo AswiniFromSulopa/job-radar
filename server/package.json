@@ -6,7 +6,10 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
-    "scrape": "node src/cli-scrape.js"
+    "scrape": "node src/cli-scrape.js",
+    "users": "node src/cli-users.js list",
+    "reset-password": "node src/cli-users.js reset-password",
+    "make-admin": "node src/cli-users.js make-admin"
   },
   "dependencies": {
     "axios": "^1.21.1",
@@ -18,6 +21,10 @@
     "jobradar": "file:..",
     "multer": "^2.5.0",
     "node-cron": "^4.6.0",
+    "nodemailer": "^10.6.3",
     "pg": "^8.23.1"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

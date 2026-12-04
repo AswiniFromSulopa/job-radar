@@ -1,18 +1,36 @@
 import { Router } from 'express';
 import cron from 'node-cron';
 import { query } from './db.js';
-import { getSettings, saveSettings } from './services/settings.js';
+import { getSettings, publicSettings, saveSettings } from './services/settings.js';
 import { runScrape, getCurrent } from './services/runner.js';
 import { startScheduler } from './scheduler.js';
 import { BUILTIN } from './scrapers/index.js';
 import multer from 'multer';
 import { parseFile, importRows } from './services/importer.js';
 import { findContacts } from './services/contacts.js';
-import { buildWorkbook } from './services/exporter.js';
+import { buildWorkbook, buildCombinedWorkbook } from './services/exporter.js';
+import { mailApi } from './mail/routes.js';
+import { candidatesApi } from './candidates/routes.js';
+import { jobSearchApi } from './search/routes.js';
+import { leadsApi } from './leads/routes.js';
+import { providersApi, callbacksApi } from './providers/routes.js';
+import { attachUser, authApi, requireUser, requireAdmin, usersApi } from './auth.js';
+import { contactWhere } from './mail/filters.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
 
 export const api = Router();
+// Everything except sign-in, first-run setup and the unsubscribe link needs a signed-in user.
+api.use('/auth', authApi);
+api.use('/provider-callbacks', callbacksApi);
+api.use(attachUser);
+api.use((req, res, next) => (req.path === '/mail/unsubscribe' ? next() : requireUser(req, res, next)));
+api.use('/users', usersApi);
+api.use('/mail', mailApi);
+api.use('/candidates', candidatesApi);
+api.use('/job-search', jobSearchApi);
+api.use('/leads', leadsApi);
+api.use('/providers', providersApi);
 const wrap = (fn) => (req, res) => fn(req, res).catch((e) => res.status(500).json({ error: e.message }));
 
 const RANGE_HOURS = { '24h': 24, '3d': 72, '7d': 168, '30d': 720 };
@@ -22,10 +40,11 @@ const SORTS = {
   company: 'j.company_name',
   source: 'j.source',
   location: 'j.location',
+  lead: 'j.lead_score',
 };
 
 api.get('/jobs', wrap(async (req, res) => {
-  const { q, source, range = '24h', location, company, page = 1, pageSize = 25, sort = 'posted', dir = 'desc' } = req.query;
+  const { q, source, range = '24h', location, company, lead, page = 1, pageSize = 25, sort = 'posted', dir = 'desc' } = req.query;
   const where = [];
   const params = [];
   const add = (sql, v) => { params.push(v); where.push(sql.replace('?', `$${params.length}`)); };
@@ -39,6 +58,7 @@ api.get('/jobs', wrap(async (req, res) => {
   else if (source) add(`j.source = ?`, source);
   if (location) add(`j.location ILIKE ?`, `%${location}%`);
   if (company) add(`j.company_id = ?`, Number(company));
+  if (['hot', 'warm', 'nurture', 'cold'].includes(lead)) add(`j.lead_status = ?`, lead);
   const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
   const limit = Math.min(Number(pageSize) || 25, 100);
   const offset = (Math.max(Number(page), 1) - 1) * limit;
@@ -48,7 +68,7 @@ api.get('/jobs', wrap(async (req, res) => {
   const { rows } = await query(
     `SELECT j.id, j.source, j.url, j.title, j.company_id, j.company_name, j.location, j.job_type, j.experience, j.salary,
             j.tags, COALESCE(j.posted_at, j.first_seen_at) AS posted_at, (j.posted_at IS NULL) AS posted_estimated,
-            j.poster_name, j.poster_title, c.logo_url, c.website,
+            j.poster_name, j.poster_title, j.lead_status, j.lead_score, j.lead_reason, j.lead_method, c.logo_url, c.website,
             (SELECT COALESCE(x.name, x.email) FROM contacts x WHERE x.company_id = j.company_id AND x.role IN ('recruiter','hr')
                ORDER BY (x.name IS NOT NULL) DESC, x.id LIMIT 1) AS hr_name,
             (SELECT COALESCE(x.title, x.role) FROM contacts x WHERE x.company_id = j.company_id AND x.role IN ('recruiter','hr')
@@ -125,7 +145,7 @@ api.get('/companies/:id', wrap(async (req, res) => {
 }));
 
 api.post('/companies/:id/find-contacts', wrap(async (req, res) => {
-  res.json(await findContacts(Number(req.params.id)));
+  res.json(await findContacts(Number(req.params.id), { paid: !!req.body?.paid, jobId: Number(req.body?.jobId) || null, userId: req.user?.id }));
 }));
 
 api.patch('/companies/:id', wrap(async (req, res) => {
@@ -136,15 +156,8 @@ api.patch('/companies/:id', wrap(async (req, res) => {
 }));
 
 api.get('/contacts', wrap(async (req, res) => {
-  const { q, role, page = 1, pageSize = 25 } = req.query;
-  const where = [];
-  const params = [];
-  if (role) { params.push(role); where.push(`x.role = $${params.length}`); }
-  if (q) {
-    params.push(`%${q}%`);
-    const n = `$${params.length}`;
-    where.push(`(x.name ILIKE ${n} OR x.email ILIKE ${n} OR x.title ILIKE ${n} OR c.name ILIKE ${n})`);
-  }
+  const { page = 1, pageSize = 25 } = req.query;
+  const { where, params } = contactWhere(req.query);
   const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
   const limit = Math.min(Number(pageSize) || 25, 100);
   const total = (await query(`SELECT count(*)::int n FROM contacts x JOIN companies c ON c.id = x.company_id ${w}`, params)).rows[0].n;
@@ -164,7 +177,7 @@ api.post('/import', upload.single('file'), wrap(async (req, res) => {
 }));
 
 api.get('/export.xlsx', wrap(async (_req, res) => {
-  const wb = await buildWorkbook();
+  const wb = _req.query.format === 'multi' ? await buildWorkbook() : await buildCombinedWorkbook();
   const stamp = new Date().toISOString().slice(0, 10);
   res.set({
     'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -185,30 +198,29 @@ api.get('/runs', wrap(async (_req, res) => {
   res.json((await query('SELECT * FROM scrape_runs ORDER BY id DESC LIMIT 30')).rows);
 }));
 
-api.post('/runs', wrap(async (_req, res) => {
+api.post('/runs', requireAdmin, wrap(async (_req, res) => {
   if (getCurrent()) return res.status(409).json({ error: 'A scrape run is already in progress' });
   runScrape('manual').catch((e) => console.error('[manual run] failed:', e.message));
   res.status(202).json({ started: true });
 }));
 
-api.get('/settings', wrap(async (_req, res) => {
-  const { hunterApiKey, ...rest } = await getSettings();
-  res.json({ ...rest, hasHunterKey: !!hunterApiKey, availableSources: BUILTIN.map((s) => ({ id: s.id, name: s.name })) });
+api.get('/settings', requireAdmin, wrap(async (_req, res) => {
+  res.json({ ...publicSettings(await getSettings()), availableSources: BUILTIN.map((s) => ({ id: s.id, name: s.name })) });
 }));
 
-api.put('/settings', wrap(async (req, res) => {
+api.put('/settings', requireAdmin, wrap(async (req, res) => {
   const b = req.body || {};
   if (b.schedule && !cron.validate(b.schedule)) return res.status(400).json({ error: 'Invalid cron expression' });
-  const { hunterApiKey, ...s } = await saveSettings(b);
+  const saved = await saveSettings(b);
   await startScheduler();
-  res.json({ ...s, hasHunterKey: !!hunterApiKey });
+  res.json(publicSettings(saved));
 }));
 
-api.get('/sources', wrap(async (_req, res) => {
+api.get('/sources', requireAdmin, wrap(async (_req, res) => {
   res.json((await query('SELECT * FROM custom_sources ORDER BY id DESC')).rows);
 }));
 
-api.post('/sources', wrap(async (req, res) => {
+api.post('/sources', requireAdmin, wrap(async (req, res) => {
   const { name, url, selectors } = req.body || {};
   try { new URL(url); } catch { return res.status(400).json({ error: 'A valid URL is required' }); }
   if (!name) return res.status(400).json({ error: 'Name is required' });
@@ -219,12 +231,12 @@ api.post('/sources', wrap(async (req, res) => {
   res.status(201).json(rows[0]);
 }));
 
-api.patch('/sources/:id', wrap(async (req, res) => {
+api.patch('/sources/:id', requireAdmin, wrap(async (req, res) => {
   const { rows } = await query('UPDATE custom_sources SET enabled = $2 WHERE id = $1 RETURNING *', [req.params.id, !!req.body.enabled]);
   res.json(rows[0]);
 }));
 
-api.delete('/sources/:id', wrap(async (req, res) => {
+api.delete('/sources/:id', requireAdmin, wrap(async (req, res) => {
   await query('DELETE FROM custom_sources WHERE id = $1', [req.params.id]);
   res.json({ ok: true });
 }));

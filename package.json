@@ -5,6 +5,9 @@
     "install:all": "npm --prefix server install && npm --prefix client install",
     "server": "npm --prefix server run start",
     "client": "npm --prefix client run dev",
-    "scrape": "npm --prefix server run scrape"
+    "scrape": "npm --prefix server run scrape",
+    "users": "npm --prefix server run users",
+    "reset-password": "npm --prefix server run reset-password --",
+    "make-admin": "npm --prefix server run make-admin --"
   }
 }

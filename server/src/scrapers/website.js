@@ -5,7 +5,7 @@ import { get, stripHtml } from './http.js';
 const asArray = (x) => (Array.isArray(x) ? x : x ? [x] : []);
 const md5 = (s) => crypto.createHash('md5').update(String(s)).digest('hex');
 
-function collectJobPostings(node, acc = []) {
+export function collectJobPostings(node, acc = []) {
   if (!node || typeof node !== 'object') return acc;
   if (Array.isArray(node)) {
     node.forEach((n) => collectJobPostings(n, acc));
@@ -16,7 +16,7 @@ function collectJobPostings(node, acc = []) {
   return acc;
 }
 
-function location(l) {
+export function jobLocation(l) {
   const loc = asArray(l)[0];
   if (!loc) return null;
   const a = loc.address || {};
@@ -47,7 +47,7 @@ export async function scrapeWebsite(source) {
           companyName: typeof org === 'string' ? org : org.name || source.name,
           companyWebsite: org.sameAs || org.url || null,
           logo: org.logo?.url || (typeof org.logo === 'string' ? org.logo : null),
-          location: location(j.jobLocation) || (j.jobLocationType === 'TELECOMMUTE' ? 'Remote' : null),
+          location: jobLocation(j.jobLocation) || (j.jobLocationType === 'TELECOMMUTE' ? 'Remote' : null),
           jobType: asArray(j.employmentType).join(', ') || null,
           salary: salary
             ? `${j.baseSalary.currency || ''} ${salary.minValue ?? salary.value ?? ''}${salary.maxValue ? ' - ' + salary.maxValue : ''}`.trim()

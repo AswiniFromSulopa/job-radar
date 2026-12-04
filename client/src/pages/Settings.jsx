@@ -10,6 +10,13 @@ export default function SettingsPage({ onChange }) {
   const [kw, setKw] = useState('');
   const [loc, setLoc] = useState('');
   const [hunter, setHunter] = useState('');
+  const [sKey, setSKey] = useState('');
+  const [gKey, setGKey] = useState('');
+  const [gCx, setGCx] = useState('');
+  const [or, setOr] = useState('');
+  const [rr, setRr] = useState('');
+  const [sh, setSh] = useState('');
+  const [models, setModels] = useState([]);
   const [saved, setSaved] = useState(false);
   const [err, setErr] = useState('');
   const [sources, setSources] = useState([]);
@@ -28,10 +35,12 @@ export default function SettingsPage({ onChange }) {
     try {
       const next = await api.saveSettings({
         keywords: toList(kw), locations: toList(loc), schedule: s.schedule, scheduleEnabled: s.scheduleEnabled,
-        indiaOnly: s.indiaOnly, ...(hunter.trim() ? { hunterApiKey: hunter.trim() } : {}), maxAgeHours: Number(s.maxAgeHours) || 24, maxPages: Number(s.maxPages) || 2, sources: s.sources,
+        indiaOnly: s.indiaOnly, ...(hunter.trim() ? { hunterApiKey: hunter.trim() } : {}), ...(sKey.trim() ? { serperApiKey: sKey.trim() } : {}), searchProvider: s.searchProvider || 'serper', ...(gKey.trim() ? { googleSearchKey: gKey.trim() } : {}), ...(gCx.trim() ? { googleSearchCx: gCx.trim() } : {}), openrouterModel: s.openrouterModel, rocketreachLookups: Number(s.rocketreachLookups) || 3, signalhireMonthlyLimit: Number(s.signalhireMonthlyLimit) || 2000, publicBaseUrl: (s.publicBaseUrl || '').trim(),
+        ...(or.trim() ? { openrouterApiKey: or.trim() } : {}), ...(rr.trim() ? { rocketreachApiKey: rr.trim() } : {}), ...(sh.trim() ? { signalhireApiKey: sh.trim() } : {}),
+        maxAgeHours: Number(s.maxAgeHours) || 24, maxPages: Number(s.maxPages) || 2, sources: s.sources,
       });
       setS({ ...s, ...next });
-      setHunter('');
+      setHunter(''); setOr(''); setRr(''); setSh(''); setSKey(''); setGKey(''); setGCx('');
       setSaved(true); setTimeout(() => setSaved(false), 1800); onChange?.();
     } catch (e) { setErr(e.message); }
   };
@@ -107,6 +116,71 @@ export default function SettingsPage({ onChange }) {
           <label>API key {s.hasHunterKey && <small>(a key is saved – enter a new one to replace it)</small>}
             <input type="password" autoComplete="off" value={hunter} onChange={(e) => setHunter(e.target.value)} placeholder={s.hasHunterKey ? '••••••••' : 'Paste key'} />
           </label>
+        </section>
+
+        <section className="panel pad">
+          <h3>Candidate search</h3>
+          <p className="muted small">
+            Finds candidates whose <b>public</b> LinkedIn profile text says “open to work” through a search API. It only reads the title and snippet the API returns;
+            it never opens or logs in to LinkedIn. <b>Serper</b> (serper.dev) is the simplest: one key, 2,500 free searches on sign-up. Google’s own Programmable Search
+            also works (100 free a day): create an engine limited to <code>linkedin.com/in/*</code>, then paste its ID and a Custom Search API key.
+          </p>
+          <label>Use
+            <select value={s.searchProvider || 'serper'} onChange={(e) => setS({ ...s, searchProvider: e.target.value })}>
+              <option value="serper">Serper.dev</option><option value="google">Google Programmable Search</option>
+            </select>
+          </label>
+          <label>Serper API key {s.hasSerperKey && <small>(a key is saved – enter a new one to replace it)</small>}
+            <input type="password" autoComplete="off" value={sKey} onChange={(e) => setSKey(e.target.value)} placeholder={s.hasSerperKey ? '••••••••' : 'Paste Serper key'} />
+          </label>
+          <label>Search engine ID (cx) {s.googleSearchCx && <small>(saved: {s.googleSearchCx})</small>}
+            <input autoComplete="off" value={gCx} onChange={(e) => setGCx(e.target.value)} placeholder={s.googleSearchCx || 'e.g. 0123456789abcdef:xyz'} />
+          </label>
+          <label>API key {s.hasGoogleKey && <small>(a key is saved – enter a new one to replace it)</small>}
+            <input type="password" autoComplete="off" value={gKey} onChange={(e) => setGKey(e.target.value)} placeholder={s.hasGoogleKey ? '••••••••' : 'Paste key'} />
+          </label>
+        </section>
+
+        <section className="panel pad">
+          <h3>Lead status (hot / warm / nurture / cold)</h3>
+          <p className="muted small">
+            Every job gets an automatic score from freshness, open roles and how reachable the company is. Optionally, an AI model on <b>OpenRouter</b> can grade leads too;
+            free models (ending in <code>:free</code>) cost nothing but are rate limited. Only job and company facts are sent, never contact details.
+          </p>
+          <label>OpenRouter API key {s.hasOpenrouterKey && <small>(a key is saved – enter a new one to replace it)</small>}
+            <input type="password" autoComplete="off" value={or} onChange={(e) => setOr(e.target.value)} placeholder={s.hasOpenrouterKey ? '••••••••' : 'sk-or-…'} />
+          </label>
+          <label>Model
+            <input list="or-models" value={s.openrouterModel || ''} onChange={(e) => setS({ ...s, openrouterModel: e.target.value })} placeholder="meta-llama/llama-3.3-70b-instruct:free" />
+            <datalist id="or-models">{models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</datalist>
+          </label>
+          <button className="btn sm" type="button" onClick={async () => { try { setModels(await api.leadModels()); } catch (e) { setErr(e.message); } }}>
+            {models.length ? `${models.length} free models loaded – click the box above to pick` : 'Load free models from OpenRouter'}
+          </button>
+        </section>
+
+        <section className="panel pad">
+          <h3>Contact data providers</h3>
+          <p className="muted small">
+            Order used for a company: its own website (free) → Hunter.io → <b>RocketReach</b> (on the “Deep lookup” button) → <b>SignalHire</b> (per person, on the “Reveal” button, as a last resort).
+            Credits are only spent when someone clicks.
+          </p>
+          <label>RocketReach API key {s.hasRocketreachKey && <small>(a key is saved – enter a new one to replace it)</small>}
+            <input type="password" autoComplete="off" value={rr} onChange={(e) => setRr(e.target.value)} placeholder={s.hasRocketreachKey ? '••••••••' : 'Paste key'} />
+          </label>
+          <label>People revealed per Deep lookup <small>(each one uses a RocketReach lookup credit)</small>
+            <input type="number" min="0" max="10" value={s.rocketreachLookups} onChange={(e) => setS({ ...s, rocketreachLookups: e.target.value })} />
+          </label>
+          <label>SignalHire API key {s.hasSignalhireKey && <small>(a key is saved – enter a new one to replace it)</small>}
+            <input type="password" autoComplete="off" value={sh} onChange={(e) => setSh(e.target.value)} placeholder={s.hasSignalhireKey ? '••••••••' : 'Paste key'} />
+          </label>
+          <label>SignalHire monthly credit limit
+            <input type="number" value={s.signalhireMonthlyLimit} onChange={(e) => setS({ ...s, signalhireMonthlyLimit: e.target.value })} />
+          </label>
+          <label>Public app URL <small>(https; needed because SignalHire sends its result to your server)</small>
+            <input value={s.publicBaseUrl || ''} onChange={(e) => setS({ ...s, publicBaseUrl: e.target.value })} placeholder="https://jobradar.yourcompany.com or your tunnel URL" />
+          </label>
+          <p className="muted small">SignalHire’s callback address will be <code>{(s.publicBaseUrl || 'https://…').replace(/\/+$/, '')}/api/provider-callbacks/signalhire/…</code>. On a laptop, a tunnel (Cloudflare Tunnel, ngrok) pointed at port 4100 gives you that URL.</p>
         </section>
 
         <div className="row gap">

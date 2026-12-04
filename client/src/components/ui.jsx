@@ -24,7 +24,7 @@ export function Avatar({ name, src, size = 32 }) {
   );
 }
 
-export function Drawer({ open, onClose, children, title }) {
+export function Drawer({ open, onClose, children, title, wide, bare }) {
   useEffect(() => {
     const h = (e) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', h);
@@ -36,13 +36,13 @@ export function Drawer({ open, onClose, children, title }) {
         <>
           <motion.div className="scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose} />
           <motion.aside
-            className="drawer"
-            initial={{ x: 480 }}
+            className={'drawer' + (wide ? ' wide' : '')}
+            initial={{ x: '100%' }}
             animate={{ x: 0 }}
-            exit={{ x: 480 }}
+            exit={{ x: '100%' }}
             transition={{ type: 'spring', stiffness: 380, damping: 38 }}
           >
-            <div className="drawer-head">
+            <div className={'drawer-head' + (bare ? ' bare' : '')}>
               <h3>{title}</h3>
               <button className="icon-btn" onClick={onClose}><X size={18} /></button>
             </div>
@@ -86,3 +86,60 @@ export const Skeleton = ({ rows = 8 }) => (
     ))}
   </div>
 );
+
+export function Modal({ open, onClose, title, children, footer, wide }) {
+  useEffect(() => {
+    if (!open) return;
+    const h = (e) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, [open, onClose]);
+  return (
+    <AnimatePresence>
+      {open && (
+        <div className="modal-wrap">
+          <motion.div className="modal-scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose} />
+          <motion.div className={'modal' + (wide ? ' wide' : '')} initial={{ opacity: 0, y: 16, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8 }} transition={{ type: 'spring', stiffness: 420, damping: 36 }}>
+            <div className="modal-head">
+              <h3>{title}</h3>
+              <button className="icon-btn" onClick={onClose}><X size={18} /></button>
+            </div>
+            <div className="modal-body">{children}</div>
+            {footer && <div className="modal-foot">{footer}</div>}
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+export const Field = ({ label, hint, children }) => (
+  <div className="field">
+    {label && <span className="lbl">{label}</span>}
+    {children}
+    {hint && <span className="hint">{hint}</span>}
+  </div>
+);
+
+export function Toast({ toast }) {
+  return (
+    <AnimatePresence>
+      {toast && (
+        <motion.div key={toast.id} className={'toast' + (toast.error ? ' err' : '')} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+          {toast.msg}
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+let toastSetter = null;
+export const bindToast = (fn) => { toastSetter = fn; };
+export const toast = (msg, error = false) => toastSetter?.({ id: Date.now(), msg, error });
+
+export const LEADS = { hot: 'Hot', warm: 'Warm', nurture: 'Nurture', cold: 'Cold' };
+export function LeadBadge({ status, score, reason, method }) {
+  if (!status) return <span className="muted small">—</span>;
+  const how = method === 'ai' ? 'AI graded' : method === 'manual' ? 'Set manually' : 'Auto score';
+  return <span className={'lead ' + status} title={`${how}${score != null ? ` · ${score}/100` : ''}${reason ? ` — ${reason}` : ''}`}>{LEADS[status]}{score != null && <i>{score}</i>}</span>;
+}
